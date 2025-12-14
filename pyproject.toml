@@ -1,0 +1,19 @@
+[project]
+name = "cmd-shell"
+version = "0.1.0"
+description = ""
+requires-python = ">=3.8"
+dependencies = [
+  "libdash>=0.3.1",
+  "shasta>=0.2.2",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest",
+  "pytest-resource-path",
+]
+
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"

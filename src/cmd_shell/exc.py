@@ -1,0 +1,6 @@
+
+# for internal use
+class NotImplementedErrorI(NotImplementedError): ...
+
+# for error handling
+class CommandError(Exception): ...
