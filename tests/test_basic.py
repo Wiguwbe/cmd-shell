@@ -13,6 +13,9 @@ class Commander:
     def do_false(self, *_):
         return 1
 
+    def do_true(self, *_):
+        return 0
+
 def test_basic(capsys: "pytest.CaptureFixture[str]", resources):
 
     runner = shell.Shell(Commander())
@@ -45,3 +48,10 @@ def test_semi(capsys, resources):
         expected = fd.read()
 
     assert expected == captured.out
+
+def test_not(resources):
+
+    runner = shell.Shell(Commander())
+
+    with pytest.raises(exc.CommandError):
+        runner.run(resources.input)

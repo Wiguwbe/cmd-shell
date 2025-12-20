@@ -2,6 +2,8 @@
 import inspect
 import typing as t
 
+import shasta.ast_node
+
 from cmd_shell import (
     exc,
     parser,
@@ -9,8 +11,6 @@ from cmd_shell import (
     vars,
 )
 
-if t.TYPE_CHECKING:
-    import shasta.ast_node
 
 Pipes = t.NewType("Pipes", "dict[int, t.Generator]")
 
@@ -23,6 +23,7 @@ class Shell:
 
         self._exit_on_error = [exit_on_error]
         self._pipes: "list[Pipes]" = []
+        self._last_return = 0
 
     def run(self, input_file: str|None = None):
 
@@ -35,8 +36,12 @@ class Shell:
             for line in generator:
                 print(line)
 
+        return self._last_return
+
     def _run_command(self, node: "shasta.ast_node.Command"):
         ret_val = yield from util.do_command(self._visit, node)
+
+        self._last_return = ret_val
 
         if ret_val != 0 and self._exit_on_error[-1]:
             raise exc.CommandError()
@@ -78,7 +83,12 @@ class Shell:
 
     def _visit_Command(self, node: "shasta.ast_node.CommandNode") -> t.Any:
 
-        # TODO check assignments
+        # check assignments
+        command_vars = {}
+        for a_node in node.assignments:
+            assert isinstance(a_node, shasta.ast_node.AssignNode)
+            value = self._expand_arg_list(a_node.val)
+            command_vars[a_node.var] = value
 
         pipes = {}
         try:
@@ -93,7 +103,12 @@ class Shell:
             for arg in node.arguments
         ]
 
-        # TODO if len(argv) == 0, it's only to set variables/assignments
+        if len(argv) == 0:
+            # assignment only
+            self._vars.set_all(command_vars)
+            return 0
+        # else, set for context only
+        self._vars.push(command_vars)
 
         command_name = argv[0]
 
@@ -108,9 +123,15 @@ class Shell:
         if 'pipes' in signature.parameters:
             kwds["pipes"] = pipes
 
-        return command(*argv, **kwds)
+        ret = command(*argv, **kwds)
+
+        self._vars.pop()
+
+        return ret
+
 
     #def _visit_Subshell(self, node: "shasta.ast_node.SubshellNode") -> t.Any: ...
+
     def _visit_And(self, node: "shasta.ast_node.AndNode") -> t.Any:
         ret = yield from util.do_command(self._visit, node.left_operand)
         if ret == 0:
@@ -137,7 +158,13 @@ class Shell:
         ret = yield from util.do_command(self._visit, node.right_operand)
         return ret
 
-    #def _visit_Not(self, node: "shasta.ast_node.NotNode") -> t.Any: ...
+    def _visit_Not(self, node: "shasta.ast_node.NotNode") -> t.Any:
+        ret = yield from util.do_command(self._visit, node.body)
+        if ret == 0:
+            return 1
+        # else
+        return 0
+
     # wtf is a RedirNode?
 
     def _visit_Background(self, node: "shasta.ast_node.BackgroundNode") -> t.Any:
@@ -149,7 +176,30 @@ class Shell:
 
     #def _visit_For(self, node: "shasta.ast_node.ForNode") -> t.Any: ...
 
+    def _visit_While(self, node: "shasta.ast_node.WhileNode") -> t.Any:
 
+        ret = 0
+
+        while True:
+            cond_ret = yield from util.do_command(self._visit, node.test)
+            if cond_ret != 0:
+                break
+
+            ret = yield from util.do_command(self._visit, node.body)
+            # TODO check return code?
+
+    def _visit_If(self, node: "shasta.ast_node.IfNode") -> t.Any:
+
+        ret = 0  # default
+
+        cond_ret = yield from util.do_command(self._visit, node.cond)
+
+        if cond_ret == 0:
+            ret = yield from util.do_command(self._visit, node.then_b)
+        elif node.else_b is not None:
+            ret = yield from util.do_command(self._visit, node.else_b)
+
+        return ret
 
     #
     # _expand_* to expand Args/Strings
@@ -170,6 +220,70 @@ class Shell:
 
     def _expand_C(self, arg: "shasta.ast_node.CArgChar") -> str:
         return chr(arg.char)
+
+    # no _expand_E
+    # _expand_T?
+
+    def _expand_A(self, arg: "shasta.ast_node.AArgChar") -> str:
+        # arithmetic node $(( `arg` ))
+        # TODO implement
+        raise NotImplementedError()
+
+    def _v_transform_question(self, k: str, v: str, n: bool, h: bool, a: str) -> str:
+        if v != "" or h and not n:
+            return v
+        # else, error
+        raise KeyError(a)
+        return ""
+
+    def _v_transform_assign(self, k: str, v: str, n:bool, h: bool, a: str) -> str:
+        if v != "" or h and not n:
+            return v
+        self._vars[k] = a
+        return a
+
+    # foo(self, Key, Value, allow_Null, Has_value, Alt_arg)
+    _v_transformers: "dict[str, t.Callable[[Shell, str, str, bool, bool, str], str]]" = {
+            "Normal": lambda _, k, v, n, h, a : v,
+            "Minus": lambda _, k, v, n, h, a : a if (not h or n and v == "") else v,
+            "Plus": lambda _, k, v, n, h, a : "" if (not h or n and v == "") else a,
+            "Question": _v_transform_question,  # special case
+            "Assign": _v_transform_assign,  # special case as well
+            "TrimR": lambda _, k, v, n, h, a : str(),  # TODO implement
+            "TrimRMax": lambda _, k, v, n, h, a : str(),  # TODO implement
+            "TrimL": lambda _, k, v, n, h, a : str(),  # TODO implement
+            "TrimLMax": lambda _, k, v, n, h, a : str(),  # TODO implement
+            "Length": lambda _, k, v, n, h, a : str(len(v)),
+    }
+
+    def _expand_V(self, arg: "shasta.ast_node.VArgChar") -> str:
+        # variable
+        # fmt is from:
+        import shasta.print_lib
+        _ = shasta.print_lib.STRING_OF_VAR_TYPE_DICT
+
+        value: str = ""
+        has_value: bool = False
+        is_null: bool
+        try:
+            value = self._vars[arg.var]
+            has_value = True
+        except KeyError:
+            pass
+
+        alt_arg = self._expand_arg_list(arg.arg)
+
+        assert isinstance(arg.fmt, str)
+        value = self._v_transformers[arg.fmt](
+                self,
+                arg.var,
+                value,
+                arg.null,
+                has_value,
+                alt_arg,
+        )
+
+        return value
 
     # TODO _redir_* for RedirectionNode
 

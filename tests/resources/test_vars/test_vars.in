@@ -1,0 +1,28 @@
+# basic stuff
+
+a=3
+b=6
+
+echo $a $b
+
+# expansion
+
+var=value
+empty=
+
+echo ${empty:-ok11}
+echo ${undef-ok12}
+echo ${empty-nok} # should be empty
+
+echo ${var:+ok21}
+echo ${empty+ok22}
+
+echo ${empty:?error} || { echo ok31 ; }
+echo ${undef?error} || { echo ok32 ; }
+echo ${var?nok}
+
+echo ${empty=nok}
+empty2=
+echo ${empty2:=ok41}
+echo $empty2
+

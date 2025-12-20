@@ -14,6 +14,9 @@ class Vars:
     def pop(self) -> "dict[str, str]":
         return self._stack.pop()
 
+    def set_all(self, data: dict):
+        self._stack[-1].update(data)
+
     def __getitem__(self, key):
         for vars in reversed(self._stack):
             try:
@@ -22,6 +25,9 @@ class Vars:
                 continue
         # else
         return os.environ[key]
+
+    def __setitem__(self, key, value):
+        self._stack[-1][key] = value
 
 class VarsView:
 
