@@ -10,7 +10,7 @@ class Commander:
     def do_echo(self, *argv: str):
         yield str.join(" ", argv[1:])
 
-    def to_false(self, *_):
+    def do_false(self, *_):
         return 1
 
 def test_basic(capsys: "pytest.CaptureFixture[str]", resources):

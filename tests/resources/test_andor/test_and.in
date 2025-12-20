@@ -1,0 +1,3 @@
+true && echo ok
+
+false && echo nok

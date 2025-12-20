@@ -1,0 +1,5 @@
+true && false || echo ok1
+
+true || false || echo nok
+
+false || true && echo ok2

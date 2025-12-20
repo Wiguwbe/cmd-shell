@@ -16,12 +16,12 @@ Pipes = t.NewType("Pipes", "dict[int, t.Generator]")
 
 class Shell:
 
-    def __init__(self, commander: t.Any):
+    def __init__(self, commander: t.Any, exit_on_error: bool = True):
         self._commander = commander
         self._vars = vars.Vars()
         self._init = True
 
-        self._exit_on_error = [True]
+        self._exit_on_error = [exit_on_error]
         self._pipes: "list[Pipes]" = []
 
     def run(self, input_file: str|None = None):
@@ -111,8 +111,18 @@ class Shell:
         return command(*argv, **kwds)
 
     #def _visit_Subshell(self, node: "shasta.ast_node.SubshellNode") -> t.Any: ...
-    #def _visit_And(self, node: "shasta.ast_node.AndNode") -> t.Any: ...
-    #def _visit_Or(self, node: "shasta.ast_node.OrNode") -> t.Any: ...
+    def _visit_And(self, node: "shasta.ast_node.AndNode") -> t.Any:
+        ret = yield from util.do_command(self._visit, node.left_operand)
+        if ret == 0:
+            ret = yield from util.do_command(self._visit, node.right_operand)
+        return ret
+
+    def _visit_Or(self, node: "shasta.ast_node.OrNode") -> t.Any:
+        ret = yield from util.do_command(self._visit, node.left_operand)
+        if ret != 0:
+            ret = yield from util.do_command(self._visit, node.right_operand)
+
+        return ret
 
     def _visit_Semi(self, node: "shasta.ast_node.SemiNode") -> t.Any:
 

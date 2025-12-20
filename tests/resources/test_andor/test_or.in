@@ -1,0 +1,3 @@
+true || echo nok
+
+false || echo ok
