@@ -1,0 +1,9 @@
+
+var=a
+
+while
+	! eq $var aaa
+do
+	echo $var
+	var=${var}a
+done

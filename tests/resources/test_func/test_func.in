@@ -1,0 +1,7 @@
+
+foo() {
+	echo $0 $1
+}
+
+foo dred
+foo maluco

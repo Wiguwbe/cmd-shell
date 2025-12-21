@@ -1,0 +1,7 @@
+
+foo() {
+	echo $1
+	cat
+}
+
+echo hello world | foo dred

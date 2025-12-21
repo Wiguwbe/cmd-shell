@@ -1,5 +1,6 @@
 
 import inspect
+import types
 import typing as t
 
 import shasta.ast_node
@@ -18,12 +19,13 @@ class Shell:
 
     def __init__(self, commander: t.Any, exit_on_error: bool = True):
         self._commander = commander
-        self._vars = vars.Vars()
+        self._vars: "vars.Vars" = vars.Vars()
         self._init = True
 
         self._exit_on_error = [exit_on_error]
         self._pipes: "list[Pipes]" = []
         self._last_return = 0
+        self._functions: "dict[str, t.Callable]" = {}
 
     def run(self, input_file: str|None = None):
 
@@ -45,6 +47,22 @@ class Shell:
 
         if ret_val != 0 and self._exit_on_error[-1]:
             raise exc.CommandError()
+
+    def _do_function(self, body: "shasta.ast_node.Command", *args: str, pipes) -> t.Any:
+        pos_args = {
+            str(i): arg
+            for i, arg in enumerate(args)
+        }
+
+        self._pipes.append(pipes)
+        self._vars.push(pos_args)
+
+        ret = yield from util.do_command(self._visit, body)
+
+        self._vars.pop()
+        self._pipes.pop()
+
+        return ret
 
     #
     # _visit_* to traverse the Node Tree
@@ -113,9 +131,12 @@ class Shell:
         command_name = argv[0]
 
         try:
-            command = getattr(self._commander, f"do_{command_name}")
-        except AttributeError:
-            command = self._commander.default
+            command = self._functions[command_name]
+        except KeyError:
+            try:
+                command = getattr(self._commander, f"do_{command_name}")
+            except AttributeError:
+                command = self._commander.default
 
         kwds = {}
 
@@ -171,8 +192,14 @@ class Shell:
         # we don't do this at all
         raise exc.NotImplementedErrorI()
 
-    # do we allow functions?
-    #def _visit_Defun(self, node: "shasta.ast_node.DefunMode") -> t.Any: ...
+    def _visit_Defun(self, node: "shasta.ast_node.DefunNode") -> t.Any:
+        name = self._expand_arg_list(node.name)
+
+        command = types.MethodType(self._do_function, node.body)
+
+        self._functions[name] = command
+
+        return 0
 
     #def _visit_For(self, node: "shasta.ast_node.ForNode") -> t.Any: ...
 

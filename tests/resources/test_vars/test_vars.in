@@ -26,3 +26,6 @@ empty2=
 echo ${empty2:=ok41}
 echo $empty2
 
+key=hello
+key=${key}dred
+echo $key

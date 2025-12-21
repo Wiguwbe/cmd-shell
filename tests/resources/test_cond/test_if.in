@@ -1,0 +1,14 @@
+
+if true; then
+	echo ok1
+else
+	echo nok
+fi
+
+if false; then
+	echo nok
+elif false; then
+	echo nok
+else
+	echo ok2
+fi
