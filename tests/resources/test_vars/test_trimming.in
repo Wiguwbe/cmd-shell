@@ -1,0 +1,6 @@
+var=hello/path/world
+
+echo ${var%/*}
+echo ${var%%/*}
+echo ${var#*/}
+echo ${var##*/}

@@ -23,4 +23,5 @@ def _common(capsys, resources):
 def test_vars(capsys, resources):
     _common(capsys, resources)
 
-
+def test_trimming(capsys, resources):
+    _common(capsys, resources)

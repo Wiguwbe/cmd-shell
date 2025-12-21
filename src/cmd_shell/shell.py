@@ -249,18 +249,18 @@ class Shell:
             "Plus": lambda _, k, v, n, h, a : "" if (not h or n and v == "") else a,
             "Question": _v_transform_question,  # special case
             "Assign": _v_transform_assign,  # special case as well
-            "TrimR": lambda _, k, v, n, h, a : str(),  # TODO implement
-            "TrimRMax": lambda _, k, v, n, h, a : str(),  # TODO implement
-            "TrimL": lambda _, k, v, n, h, a : str(),  # TODO implement
-            "TrimLMax": lambda _, k, v, n, h, a : str(),  # TODO implement
+            "TrimR": lambda _, k, v, n, h, a : util.trim_r(v,a),
+            "TrimRMax": lambda _, k, v, n, h, a : util.trim_r(v,a,True),
+            "TrimL": lambda _, k, v, n, h, a : util.trim_l(v,a),
+            "TrimLMax": lambda _, k, v, n, h, a : util.trim_l(v,a,True),
             "Length": lambda _, k, v, n, h, a : str(len(v)),
     }
 
     def _expand_V(self, arg: "shasta.ast_node.VArgChar") -> str:
         # variable
         # fmt is from:
-        import shasta.print_lib
-        _ = shasta.print_lib.STRING_OF_VAR_TYPE_DICT
+        # import shasta.print_lib
+        # shasta.print_lib.STRING_OF_VAR_TYPE_DICT
 
         value: str = ""
         has_value: bool = False
