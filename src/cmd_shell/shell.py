@@ -6,6 +6,7 @@ import typing as t
 import shasta.ast_node
 
 from cmd_shell import (
+    eval as module_eval,
     exc,
     parser,
     util,
@@ -150,7 +151,7 @@ class Shell:
 
         return ret
 
-
+    # probably wont implement
     #def _visit_Subshell(self, node: "shasta.ast_node.SubshellNode") -> t.Any: ...
 
     def _visit_And(self, node: "shasta.ast_node.AndNode") -> t.Any:
@@ -201,6 +202,7 @@ class Shell:
 
         return 0
 
+    # need to figure out how to do splitting
     #def _visit_For(self, node: "shasta.ast_node.ForNode") -> t.Any: ...
 
     def _visit_While(self, node: "shasta.ast_node.WhileNode") -> t.Any:
@@ -248,13 +250,16 @@ class Shell:
     def _expand_C(self, arg: "shasta.ast_node.CArgChar") -> str:
         return chr(arg.char)
 
-    # no _expand_E
-    # _expand_T?
+    def _expand_E(self, arg: "shasta.ast_node.EArgChar") -> str:
+        return chr(arg.char)
+
+    # _expand_T? (that's tilde expansion)
 
     def _expand_A(self, arg: "shasta.ast_node.AArgChar") -> str:
         # arithmetic node $(( `arg` ))
-        # TODO implement
-        raise NotImplementedError()
+        str_expr = self._expand_arg_list(arg.arg)
+        value_int = module_eval.eval_expr(str_expr, vars.VarsView(self._vars))
+        return str(value_int)
 
     def _v_transform_question(self, k: str, v: str, n: bool, h: bool, a: str) -> str:
         if v != "" or h and not n:
@@ -312,7 +317,20 @@ class Shell:
 
         return value
 
+    def _expand_Q(self, arg: "shasta.ast_node.QArgChar") -> str:
+
+        return self._expand_arg_list(arg.arg)
+
+    def _expand_B(self, arg: "shasta.ast_node.BArgChar") -> str:
+        # sub command thing
+
+        # FIXME what about return code?
+        value = str.join("\n", util.do_command(self._visit, arg.node))
+
+        return value
+
     # TODO _redir_* for RedirectionNode
+    # will it call read_file/write_file on Commander?
 
 
 if __name__ == "__main__":

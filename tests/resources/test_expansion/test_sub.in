@@ -1,0 +1,2 @@
+# currently we don't separate arguments after they've been expanded
+lines $( echo hello world) $(echo dred foo bar)

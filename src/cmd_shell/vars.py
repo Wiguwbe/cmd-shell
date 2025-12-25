@@ -1,6 +1,7 @@
 import os
+import typing as t
 
-class Vars:
+class Vars(t.Mapping):
 
     def __init__(self, vars: "dict[str,str]|None" = None):
         self._stack: "list[dict[str,str]]" = []
@@ -29,10 +30,22 @@ class Vars:
     def __setitem__(self, key, value):
         self._stack[-1][key] = value
 
-class VarsView:
+    def __iter__(self):
+        raise NotImplementedError
+
+    def __len__(self):
+        raise NotImplementedError
+
+class VarsView(t.Mapping):
 
     def __init__(self, vars: Vars):
         self._vars = vars
 
     def __getitem__(self, key):
         return self._vars[key]
+
+    def __iter__(self):
+        raise NotImplementedError
+
+    def __len__(self):
+        raise NotImplementedError
