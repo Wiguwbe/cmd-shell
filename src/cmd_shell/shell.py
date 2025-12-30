@@ -109,6 +109,7 @@ class Shell:
             value = self._expand_arg_list(a_node.val)
             command_vars[a_node.var] = value
 
+        # TODO may need to have the pipes as a stack/overlay as well
         pipes = {}
         try:
             pipes.update(self._pipes[-1])
@@ -329,8 +330,77 @@ class Shell:
 
         return value
 
-    # TODO _redir_* for RedirectionNode
-    # will it call read_file/write_file on Commander?
+    #
+    # _redir_* to get/put input from/to "file"
+    #
+
+    def _redir(
+            self, node: "shasta.ast_node.RedirectionNode"
+    ) -> tuple[int, t.Generator|t.Callable]:
+        # should return either an fd (int) and either a generator or a callable
+        # tuple[int, t.Generator|t.Callable]
+
+        try:
+            builder = getattr(self, f"_redir_{node.NodeName}")
+        except AttributeError as ex:
+            raise exc.NotImplementedErrorI(
+                    f"Unknown redirection type {node.NodeName}"
+            ) from ex
+
+        return builder(node)
+
+    def _redir_File(
+            self, node: "shasta.ast_node.FileRedirNode"
+    ) -> tuple[int, t.Generator|t.Callable]:
+
+
+        subtype = node.redir_type
+        fd_type, fd_arg = node.fd
+
+        # fd_type should always be fixed?
+
+        if fd_type == "var":
+            # how do we even handle this?
+            raise NotImplementedError
+
+        location = self._expand_arg_list(node.arg)
+
+        fd, redir = -1, None
+
+        if subtype in ("To", "Clobber", "Append"): # >, >|, >>, writers
+            append = subtype == "Append"
+            # may raise an AttributeError
+            writer_function = self._commander.file_writer(location, append)
+            redir = writer_function
+        elif subtype == "From": # <
+            # may raise an Exception (any)
+            reader_generator = self._commander.file_reader(location)
+            fd = fd_arg
+            redir = reader_generator
+        else: # <> , <<< (bash)
+            raise NotImplementedError
+
+        return fd, redir
+
+    def _redir_Heredoc(
+            self, node: "shasta.ast_node.FileRedirNode"
+    ) -> tuple[int, t.Generator|t.Callable]:
+        fd_type, fd_arg = node.fd
+
+        if fd_type == "var":
+            raise NotImplementedError
+
+        fd = fd_arg
+
+        content = self._expand_arg_list(node.arg)
+
+        content_lines = content.splitlines()
+        # TODO do we need to "kill_leading" explicitly?
+
+        def generator():
+            yield from content_lines
+
+        return fd, generator()
 
 
 if __name__ == "__main__":
