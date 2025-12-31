@@ -88,47 +88,40 @@ class Pipe:
             await fut
         except asyncio.CancelledError:
             if not fut.done():
-                self._pending_writes.remove(fut)
+                self._pending_writes.remove((value,fut))
             raise
 
 class Reader:
 
     _pipe: "Pipe|None"
-    # could replace `_closed` with `_pipe is None`
-    _closed: bool
 
     def __init__(self, pipe: Pipe):
         self._pipe = pipe
-        self._closed = False
         self._pipe.readers += 1
 
     def __del__(self):
         self.close()
 
     async def recv(self):
-        if self._closed:
+        if self._pipe is None:
             # or broken pipe?
             raise EOFError()
-        assert self._pipe is not None
         return await self._pipe.read()
 
     def close(self):
-        if self._closed:
+        if self._pipe is None:
             return
-        self._closed = True
-        assert self._pipe is not None
         self._pipe.readers -= 1
         self._pipe = None
 
     def dup(self) -> "Reader":
-        if self._closed:
+        if self._pipe is None:
             raise BrokenPipeError()
         return Reader(self._pipe)
 
     async def __aiter__(self):
         # it's a consuming generator
-        while not self._closed:
-            assert self._pipe is not None
+        while self._pipe is not None:
             try:
                 yield await self._pipe.read()
             except EOFError:
@@ -138,31 +131,38 @@ class Reader:
 class Writer:
 
     _pipe: "Pipe|None"
-    _closed: bool
 
     def __init__(self, pipe: Pipe):
         self._pipe = pipe
-        self._closed = False
         self._pipe.writers += 1
 
     def __del__(self):
         self.close()
 
     async def send(self, value):
-        if self._closed:
+        if self._pipe is None:
             raise BrokenPipeError()
-        assert self._pipe is not None
         return await self._pipe.write(value)
 
     def close(self):
-        if self._closed:
+        if self._pipe is None:
             return
-        self._closed = True
-        assert self._pipe is not None
         self._pipe.writers -= 1
         self._pipe = None
 
     def dup(self) -> "Writer":
-        if self._closed:
+        if self._pipe is None:
             raise BrokenPipeError()
         return Writer(self._pipe)
+
+def stdout_pipe() -> "tuple[Writer, Reader, asyncio.Future]":
+
+    pipe = Pipe()
+    w,r = pipe.pair()
+
+    async def piper():
+        async for item in r:
+            print(item)
+        r.close()
+
+    return w,r.dup(),piper()

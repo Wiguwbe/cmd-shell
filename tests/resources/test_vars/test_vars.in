@@ -17,8 +17,8 @@ echo ${empty-nok} # should be empty
 echo ${var:+ok21}
 echo ${empty+ok22}
 
-echo ${empty:?error} || { echo ok31 ; }
-echo ${undef?error} || { echo ok32 ; }
+echo ${empty:?ok31} || { echo ok32 ; }
+echo ${undef?ok33} || { echo ok34 ; }
 echo ${var?nok}
 
 echo ${empty=nok}

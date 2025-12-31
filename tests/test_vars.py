@@ -4,8 +4,8 @@ from cmd_shell import shell
 
 class Commander:
 
-    def do_echo(self, *argv: str):
-        yield str.join(" ", argv[1:])
+    async def do_echo(self, *argv: str, pipes):
+        await pipes[1].send(str.join(" ", argv[1:]))
 
 # TODO extract this somewhere
 def _common(capsys, resources):

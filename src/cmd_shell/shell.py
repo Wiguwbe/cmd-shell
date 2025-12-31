@@ -1,5 +1,7 @@
-
+import asyncio
 import inspect
+import sys
+import traceback
 import types
 import typing as t
 
@@ -9,6 +11,7 @@ from cmd_shell import (
     eval as module_eval,
     exc,
     parser,
+    pipe as i_pipe,
     util,
     vars,
 )
@@ -34,73 +37,132 @@ class Shell:
         self._init = False
 
         for node in parser.parse(input_file, init):
-            generator = self._run_command(node)
-
-            for line in generator:
-                print(line)
+            self._last_return = self._run_command(node)
 
         return self._last_return
 
     def _run_command(self, node: "shasta.ast_node.Command"):
-        ret_val = yield from util.do_command(self._visit, node)
 
-        self._last_return = ret_val
+        # prepare pipes
+        # TODO may also want a stdin
+        stdout_w, unused_stdout_r, stdout_future = i_pipe.stdout_pipe()
+        unused_stdout_r.close()
 
-        if ret_val != 0 and self._exit_on_error[-1]:
+        pipes = {
+            # 0: no stdin
+            1: stdout_w,
+            # 2: no stderr
+        }
+
+        command_awaitable = self._visit(node, pipes)
+
+        async def inner_command(awaitable):
+            try:
+                return await awaitable
+            finally:
+                stdout_w.close()
+        command_awaitable = inner_command(command_awaitable)
+
+        async def returner() -> int:
+            gatherer = asyncio.gather(
+                command_awaitable,
+                stdout_future,
+                return_exceptions=True,
+            )
+            results = await gatherer
+            result = results[0]
+            if result is None:
+                result = 0
+            if isinstance(result, BaseException):
+                raise result
+            return result
+
+        loop = asyncio.get_event_loop()
+        result = loop.run_until_complete(
+            self._run_single(returner(), self._exit_on_error[-1])
+        )
+
+        return result
+
+    async def _run_single(self, runner: t.Awaitable, exit_on_error: bool = False) -> int:
+        try:
+            result = await runner
+        except exc.NotImplementedErrorI as e:
+            raise e
+        except BaseException as e:
+            if exit_on_error:
+                raise exc.CommandError() from e
+            print(traceback.format_exc(), file=sys.stderr)
+            return 1
+        if result is None:
+            result = 0
+        if result != 0 and exit_on_error:
             raise exc.CommandError()
+        return result
 
-    def _do_function(self, body: "shasta.ast_node.Command", *args: str, pipes) -> t.Any:
+    async def _do_function(self, body: "shasta.ast_node.Command", *args: str, pipes) -> t.Any:
+        # FIXME make it async?
         pos_args = {
             str(i): arg
             for i, arg in enumerate(args)
         }
 
-        self._pipes.append(pipes)
         self._vars.push(pos_args)
 
-        ret = yield from util.do_command(self._visit, body)
+        command_future = self._visit(body, pipes)
 
-        self._vars.pop()
-        self._pipes.pop()
-
-        return ret
+        try:
+            return await command_future
+        finally:
+            self._vars.pop()
 
     #
     # _visit_* to traverse the Node Tree
     #
 
-    def _visit(self, node: "shasta.ast_node.Command") -> t.Any:
+    def _visit(self, node: "shasta.ast_node.Command", pipes) -> t.Awaitable:
 
         try:
             visitor = getattr(self, f"_visit_{node.NodeName}")
         except AttributeError as ex:
             raise exc.NotImplementedErrorI(f"Unknown node type {node.NodeName}") from ex
 
-        return visitor(node)
+        return visitor(node, dict(pipes)) # copy the dict
 
-
-    def _visit_Pipe(self, node: "shasta.ast_node.PipeNode") -> t.Any:
+    def _visit_Pipe(self, node: "shasta.ast_node.PipeNode", pipes) -> t.Awaitable:
         # TODO check `is_background` (or ignore? error?)
 
         # TODO check errors in between
 
-        in_generator = None
+        r = pipes.get(0, None)
+        w = pipes.get(1, None)
+
+        futures = []
+
+        intra_pipes = [r]
+        for _ in range(len(node.items)-1):
+            pw,pr = i_pipe.Pipe().pair()
+            intra_pipes.extend([pw,pr])
+        intra_pipes.append(w)
+
+        intra_pipes_gen = iter(intra_pipes)
         for command in node.items:
-            if in_generator is not None:
-                pipes = {0: in_generator}
-                self._pipes.append(pipes)
+            cmd_pipes = dict(pipes)
+            cmd_pipes[0] = next(intra_pipes_gen)
+            cmd_pipes[1] = next(intra_pipes_gen)
 
-            out_generator = self._visit(command)
+            cmd_future = self._visit(command, cmd_pipes)
+            futures.append(cmd_future)
 
-            if in_generator is not None:
-                self._pipes.pop()
+        gatherer = asyncio.gather(*futures)
 
-            in_generator = out_generator
+        async def _gatherer() -> t.Any:
+            results = await gatherer
+            return results[-1]
 
-        # last generator goes
-        return out_generator
+        return _gatherer()
 
-    def _visit_Command(self, node: "shasta.ast_node.CommandNode") -> t.Any:
+    def _visit_Command(self, node: "shasta.ast_node.CommandNode", pipes) -> t.Awaitable:
 
         # check assignments
         command_vars = {}
@@ -109,26 +171,29 @@ class Shell:
             value = self._expand_arg_list(a_node.val)
             command_vars[a_node.var] = value
 
-        # TODO may need to have the pipes as a stack/overlay as well
-        pipes = {}
+        # TODO check redir_list (modify `pipes`)
+
+        # FIXME may be an expansion error
         try:
-            pipes.update(self._pipes[-1])
-        except IndexError:
-            pass
-
-        # TODO check redir_list
-
-        argv = [
-            self._expand_arg_list(arg)
-            for arg in node.arguments
-        ]
+            argv = [
+                self._expand_arg_list(arg)
+                for arg in node.arguments
+            ]
+        except exc.ExpansionError as err:
+            msg = err.args[0]
+            async def nil_error():
+                await pipes[1].send(msg)
+                return 1
+            return nil_error()
 
         if len(argv) == 0:
             # assignment only
             self._vars.set_all(command_vars)
-            return 0
+            async def nil(): ...
+            return nil()
         # else, set for context only
-        self._vars.push(command_vars)
+        # FIXME for async, how the hell to vars push/pop work?
+        #self._vars.push(command_vars)
 
         command_name = argv[0]
 
@@ -140,53 +205,79 @@ class Shell:
             except AttributeError:
                 command = self._commander.default
 
+        # TODO for "backwards" compatibility, if the result if a generator,
+        # we could wrap it in an async function;
+        # as well, if it's just a return value, wrap it as well
+        if not inspect.iscoroutinefunction(command):
+            # TODO it may return an awaitable?
+            raise RuntimeError("Function is not async/coroutine")
+
         kwds = {}
 
         signature = inspect.signature(command)
         if 'pipes' in signature.parameters:
             kwds["pipes"] = pipes
 
-        ret = command(*argv, **kwds)
+        #self._vars.pop()
 
-        self._vars.pop()
-
-        return ret
+        return command(*argv, **kwds)
 
     # probably wont implement
     #def _visit_Subshell(self, node: "shasta.ast_node.SubshellNode") -> t.Any: ...
 
-    def _visit_And(self, node: "shasta.ast_node.AndNode") -> t.Any:
-        ret = yield from util.do_command(self._visit, node.left_operand)
-        if ret == 0:
-            ret = yield from util.do_command(self._visit, node.right_operand)
-        return ret
+    def _visit_And(self, node: "shasta.ast_node.AndNode", pipes) -> t.Awaitable:
+        async def inner():
+            ret = await self._run_single(
+                    self._visit(node.left_operand, pipes), self._exit_on_error[-1]
+            )
+            if ret == 0:
+                ret = await self._run_single(
+                        self._visit(node.right_operand, pipes),
+                        self._exit_on_error[-1],
+                )
+            return ret
+        return inner()
 
-    def _visit_Or(self, node: "shasta.ast_node.OrNode") -> t.Any:
-        ret = yield from util.do_command(self._visit, node.left_operand)
-        if ret != 0:
-            ret = yield from util.do_command(self._visit, node.right_operand)
+    def _visit_Or(self, node: "shasta.ast_node.OrNode", pipes) -> t.Awaitable:
+        async def inner():
+            ret = await self._run_single(self._visit(node.left_operand, pipes))
+            if ret != 0:
+                ret = await self._run_single(
+                    self._visit(node.right_operand, pipes)
+                )
+            return ret
 
-        return ret
+        return inner()
 
-    def _visit_Semi(self, node: "shasta.ast_node.SemiNode") -> t.Any:
+    def _visit_Semi(self, node: "shasta.ast_node.SemiNode", pipes) -> t.Awaitable:
 
         # TODO what is the `semicolon`? Probably just to group commands
 
         # how the fuck do we do for semicolon?
 
-        ret = yield from util.do_command(self._visit, node.left_operand)
-        if ret != 0 and self._exit_on_error[-1]:
-            raise exc.CommandError()
+        left_future = self._visit(node.left_operand, pipes)
+        right_future = self._visit(node.right_operand, pipes)
 
-        ret = yield from util.do_command(self._visit, node.right_operand)
-        return ret
+        async def inner():
+            unused_ret = await self._run_single(
+                    left_future,
+                    self._exit_on_error[-1],)
+            return await self._run_single(
+                    right_future,
+                    self._exit_on_error[-1],
+            )
 
-    def _visit_Not(self, node: "shasta.ast_node.NotNode") -> t.Any:
-        ret = yield from util.do_command(self._visit, node.body)
-        if ret == 0:
-            return 1
-        # else
-        return 0
+        return inner()
+
+    def _visit_Not(self, node: "shasta.ast_node.NotNode", pipes) -> t.Awaitable:
+        future = self._visit(node.body, pipes)
+        async def inner():
+            ret = await self._run_single(future)
+            if ret == 0:
+                return 1
+            return 0
+
+        return inner()
 
     # wtf is a RedirNode?
 
@@ -194,42 +285,60 @@ class Shell:
         # we don't do this at all
         raise exc.NotImplementedErrorI()
 
-    def _visit_Defun(self, node: "shasta.ast_node.DefunNode") -> t.Any:
+    def _visit_Defun(self, node: "shasta.ast_node.DefunNode", pipes) -> t.Awaitable:
         name = self._expand_arg_list(node.name)
 
         command = types.MethodType(self._do_function, node.body)
 
         self._functions[name] = command
 
-        return 0
+        async def nil(): ...
+        return nil()
 
     # need to figure out how to do splitting
     #def _visit_For(self, node: "shasta.ast_node.ForNode") -> t.Any: ...
 
-    def _visit_While(self, node: "shasta.ast_node.WhileNode") -> t.Any:
+    def _visit_While(self, node: "shasta.ast_node.WhileNode", pipes) -> t.Awaitable:
 
         ret = 0
 
-        while True:
-            cond_ret = yield from util.do_command(self._visit, node.test)
-            if cond_ret != 0:
-                break
+        # how do I do the pipes here?
 
-            ret = yield from util.do_command(self._visit, node.body)
-            # TODO check return code?
+        async def inner():
+            ret = 0
+            while True:
+                cond_ret = await self._run_single(self._visit(node.test, pipes))
 
-    def _visit_If(self, node: "shasta.ast_node.IfNode") -> t.Any:
+                if cond_ret != 0:
+                    break
+
+                ret = await self._run_single(
+                        self._visit(node.body, pipes), self._exit_on_error[-1]
+                )
+            return ret
+
+        return inner()
+
+    def _visit_If(self, node: "shasta.ast_node.IfNode", pipes) -> t.Awaitable:
 
         ret = 0  # default
 
-        cond_ret = yield from util.do_command(self._visit, node.cond)
+        async def inner():
+            cond_ret = await self._run_single(self._visit(node.cond, pipes))
 
-        if cond_ret == 0:
-            ret = yield from util.do_command(self._visit, node.then_b)
-        elif node.else_b is not None:
-            ret = yield from util.do_command(self._visit, node.else_b)
+            if cond_ret == 0:
+                return await self._run_single(
+                        self._visit(node.then_b, pipes),
+                        self._exit_on_error[-1],
+                )
+            elif node.else_b is not None:
+                return await self._run_single(
+                        self._visit(node.else_b, pipes),
+                        self._exit_on_error[-1]
+                )
+            return 0
 
-        return ret
+        return inner()
 
     #
     # _expand_* to expand Args/Strings
@@ -266,8 +375,7 @@ class Shell:
         if v != "" or h and not n:
             return v
         # else, error
-        raise KeyError(a)
-        return ""
+        raise exc.ExpansionError(a)
 
     def _v_transform_assign(self, k: str, v: str, n:bool, h: bool, a: str) -> str:
         if v != "" or h and not n:
@@ -325,10 +433,29 @@ class Shell:
     def _expand_B(self, arg: "shasta.ast_node.BArgChar") -> str:
         # sub command thing
 
-        # FIXME what about return code?
-        value = str.join("\n", util.do_command(self._visit, arg.node))
+        w,r = i_pipe.Pipe().pair()
+        async def pipe_reader():
+            output = [
+                str(item)
+                async for item in r
+            ]
+            r.close()
+            return str.join("\n", output)
 
-        return value
+        command_future = self._visit(arg.node, {1: w})
+        async def command_wrapper():
+            try:
+                return await command_future
+            finally:
+                w.close()
+        command_future_wrapper = command_wrapper()
+        reader_future = pipe_reader()
+        gatherer = asyncio.gather(command_future_wrapper, reader_future)
+
+        loop = asyncio.get_event_loop()
+        command_result, command_output = loop.run_until_complete(gatherer)
+
+        return command_output
 
     #
     # _redir_* to get/put input from/to "file"

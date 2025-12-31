@@ -4,13 +4,13 @@ from cmd_shell import shell
 
 class Commander:
 
-    def do_echo(self, *argv):
-        yield str.join(" ", argv[1:])
+    async def do_echo(self, *argv, pipes):
+        await pipes[1].send(str.join(" ", argv[1:]))
 
-    def do_false(self, *_):
+    async def do_false(self, *_):
         return 1
 
-    def do_true(self, *_):
+    async def do_true(self, *_):
         return 0
 
 def test_and(capsys, resources):

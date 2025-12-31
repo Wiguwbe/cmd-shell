@@ -31,6 +31,7 @@ class GeneratorW:
 
 # helper to "normalize" errors
 def do_command(function: t.Callable, *args: t.Any):
+    # FIXME this function is pretty much not needed
     try:
         ret = yield from GeneratorW(function(*args))
         if ret is None:

@@ -4,13 +4,14 @@ from cmd_shell import shell
 
 class Commander:
 
-    def do_echo(self, _, *args: str):
-        yield str.join(" ", args)
+    async def do_echo(self, _, *args: str, pipes):
+        await pipes[1].send(str.join(" ", args))
 
-    def do_cat(self, _, *args: str, pipes: dict):
+    async def do_cat(self, _, *args: str, pipes: dict):
         # usually: check if file is given, otherwise read from 0/stdin
         # here, for testing, just cat stdin
-        yield from pipes[0]
+        async for item in pipes[0]:
+            await pipes[1].send(item)
         return 0
 
 

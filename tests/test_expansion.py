@@ -4,12 +4,13 @@ from cmd_shell import shell
 
 class Commander:
 
-    def do_echo(self, *argv: str):
-        yield str.join(" ", argv[1:])
+    async def do_echo(self, *argv: str, pipes):
+        await pipes[1].send(str.join(" ", argv[1:]))
         return 0
 
-    def do_lines(self, *argv: str):
-        yield from argv[1:]
+    async def do_lines(self, *argv: str, pipes):
+        for item in argv[1:]:
+            await pipes[1].send(item)
         return 0
 
 def _common(capsys, resources):

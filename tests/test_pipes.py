@@ -6,13 +6,12 @@ from cmd_shell import (
 
 class Commander:
 
-    def do_echo(self, *argv: str):
-        yield str.join(" ", argv[1:])
+    async def do_echo(self, *argv: str, pipes):
+        await pipes[1].send(str.join(" ", argv[1:]))
 
-    def do_rev(self, *_: str, pipes):
-
-        for line in pipes[0]:
-            yield str.join("", reversed(line))
+    async def do_rev(self, *_: str, pipes):
+        async for line in pipes[0]:
+            await pipes[1].send(str.join("", reversed(line)))
 
 def test_basic(capsys: "pytest.CaptureFixture[str]", resources):
 

@@ -4,19 +4,19 @@ from cmd_shell import shell
 
 class Commander:
 
-    def do_eq(self, _: str, left: str, right: str):
+    async def do_eq(self, _: str, left: str, right: str):
         if left == right:
             return 0
         return 1
 
-    def do_true(self, *_):
+    async def do_true(self, *_):
         return 0
 
-    def do_false(self, *_):
+    async def do_false(self, *_):
         return 1
 
-    def do_echo(self, *args: str):
-        yield str.join(" ", args[1:])
+    async def do_echo(self, *args: str, pipes):
+        await pipes[1].send(str.join(" ", args[1:]))
         return 0
 
 def _common(capsys, resources):
