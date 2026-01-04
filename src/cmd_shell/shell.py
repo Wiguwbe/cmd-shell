@@ -45,8 +45,7 @@ class Shell:
 
         # prepare pipes
         # TODO may also want a stdin
-        stdout_w, unused_stdout_r, stdout_future = i_pipe.stdout_pipe()
-        unused_stdout_r.close()
+        stdout_w = i_pipe.StdoutWriter()
 
         pipes = {
             # 0: no stdin
@@ -64,13 +63,7 @@ class Shell:
         command_awaitable = inner_command(command_awaitable)
 
         async def returner() -> int:
-            gatherer = asyncio.gather(
-                command_awaitable,
-                stdout_future,
-                return_exceptions=True,
-            )
-            results = await gatherer
-            result = results[0]
+            result = await command_awaitable
             if result is None:
                 result = 0
             if isinstance(result, BaseException):
@@ -171,7 +164,13 @@ class Shell:
             value = self._expand_arg_list(a_node.val)
             command_vars[a_node.var] = value
 
-        # TODO check redir_list (modify `pipes`)
+        # check redir_list (modify `pipes`)
+        # make a local copy
+        pipes = dict(pipes)
+        for redir_node in node.redir_list:
+            fd, rw = self._redir(redir_node)
+
+            pipes[fd] = rw
 
         # FIXME may be an expansion error
         try:
@@ -279,7 +278,15 @@ class Shell:
 
         return inner()
 
-    # wtf is a RedirNode?
+    def _visit_Redir(self, node: "shasta.ast_node.RedirNode", pipes) -> t.Awaitable:
+        pipes = dict(pipes)
+
+        for redir_node in node.redir_list:
+            fd, rw = self._redir(redir_node)
+            pipes[fd] = rw
+
+        return self._visit(node.node, pipes)
+
 
     def _visit_Background(self, node: "shasta.ast_node.BackgroundNode") -> t.Any:
         # we don't do this at all
@@ -478,7 +485,7 @@ class Shell:
 
     def _redir_File(
             self, node: "shasta.ast_node.FileRedirNode"
-    ) -> tuple[int, t.Generator|t.Callable]:
+    ) -> tuple[int, i_pipe.IReader|i_pipe.IWriter]:
 
 
         subtype = node.redir_type
@@ -492,7 +499,7 @@ class Shell:
 
         location = self._expand_arg_list(node.arg)
 
-        fd, redir = -1, None
+        fd, redir = fd_arg, None
 
         if subtype in ("To", "Clobber", "Append"): # >, >|, >>, writers
             append = subtype == "Append"
@@ -502,7 +509,6 @@ class Shell:
         elif subtype == "From": # <
             # may raise an Exception (any)
             reader_generator = self._commander.file_reader(location)
-            fd = fd_arg
             redir = reader_generator
         else: # <> , <<< (bash)
             raise NotImplementedError
@@ -511,7 +517,7 @@ class Shell:
 
     def _redir_Heredoc(
             self, node: "shasta.ast_node.FileRedirNode"
-    ) -> tuple[int, t.Generator|t.Callable]:
+    ) -> tuple[int, i_pipe.IReader]:
         fd_type, fd_arg = node.fd
 
         if fd_type == "var":
@@ -524,10 +530,7 @@ class Shell:
         content_lines = content.splitlines()
         # TODO do we need to "kill_leading" explicitly?
 
-        def generator():
-            yield from content_lines
-
-        return fd, generator()
+        return fd, i_pipe.LinesReader(content_lines)
 
 
 if __name__ == "__main__":

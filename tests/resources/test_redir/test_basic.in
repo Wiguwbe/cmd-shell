@@ -1,0 +1,11 @@
+cat <dred.txt 3<yoyo.txt
+
+echo a line | cat >out.txt
+
+cat <dred.txt >out.txt; cat <yo.txt
+
+# for RedirNode
+{
+	readline
+	cat >extra.txt
+} <foo.txt

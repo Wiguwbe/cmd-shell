@@ -1,0 +1,16 @@
+dred.txt 0
+dred.txt 1
+dred.txt 2
+yoyo.txt 0
+yoyo.txt 1
+yoyo.txt 2
+out.txt a line
+out.txt dred.txt 0
+out.txt dred.txt 1
+out.txt dred.txt 2
+yo.txt 0
+yo.txt 1
+yo.txt 2
+foo.txt 0
+extra.txt foo.txt 1
+extra.txt foo.txt 2

@@ -91,7 +91,20 @@ class Pipe:
                 self._pending_writes.remove((value,fut))
             raise
 
-class Reader:
+class IReader:
+    async def recv(self) -> t.Any: ...
+    def close(self) -> None: ...
+    def dup(self) -> "IReader": raise NotImplementedError()
+    async def __aiter__(self) -> "t.Generator[t.Any, None, None]":
+        raise NotImplementedError()
+
+class IWriter:
+    async def send(self, value) -> None: ...
+    def close(self) -> None: ...
+    def dup(self) -> "IWriter": raise NotImplementedError()
+
+
+class Reader(IReader):
 
     _pipe: "Pipe|None"
 
@@ -128,7 +141,7 @@ class Reader:
                 break
         return
 
-class Writer:
+class Writer(IWriter):
 
     _pipe: "Pipe|None"
 
@@ -155,14 +168,50 @@ class Writer:
             raise BrokenPipeError()
         return Writer(self._pipe)
 
-def stdout_pipe() -> "tuple[Writer, Reader, asyncio.Future]":
+class StdoutWriter(IWriter):
 
-    pipe = Pipe()
-    w,r = pipe.pair()
+    _closed = False
 
-    async def piper():
-        async for item in r:
-            print(item)
-        r.close()
+    async def send(self, value):
+        if self._closed:
+            raise BrokenPipeError()
+        print(value)
 
-    return w,r.dup(),piper()
+    def close(self):
+        self._closed = True
+
+    def dup(self):
+        if self._closed:
+            raise BrokenPipeError()
+        return StdoutWriter()
+
+class LinesReader(IReader):
+    # for heredocs
+
+    _items: "t.Iterator[t.Any]"
+    _closed = False
+
+    def __init__(self, items: "t.Iterable[t.Any]"):
+        self._items = iter(items)
+
+    async def recv(self):
+        if self._closed:
+            raise BrokenPipeError()
+        try:
+            return next(self._items)
+        except StopIteration:
+            raise EOFError()
+
+    def close(self):
+        self._closed = True
+
+    def dup(self):
+        if self._closed:
+            raise BrokenPipeError()
+        return LinesReader(self._items)
+
+    async def __aiter__(self):
+        # this may cause async problems
+        for item in self._items:
+            yield item
+

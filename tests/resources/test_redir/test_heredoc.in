@@ -1,0 +1,13 @@
+cat <<EOF
+this
+is
+a simple
+heredoc
+EOF
+
+cat <<-EOF
+	this
+	should
+	have the spaces
+	removed
+EOF
